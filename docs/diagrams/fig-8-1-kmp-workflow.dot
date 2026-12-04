@@ -1,0 +1,23 @@
+// Figure 8.1: Complete KMP workflow, from OBS build to module loading on SLES
+digraph fig_8_1 {
+  rankdir=TB;
+  graph [fontname="DejaVu Sans", fontsize=11, nodesep=0.35, ranksep=0.45, bgcolor="transparent"];
+  node  [fontname="DejaVu Sans", fontsize=10, shape=box, style="rounded,filled", fillcolor="#eef3fb", color="#4a6fa5", penwidth=1.1, margin="0.15,0.07"];
+  edge  [fontname="DejaVu Sans", fontsize=9, color="#4a6fa5", arrowsize=0.7];
+  actors [label="Participants: Maintainer, OBS (build), signd (project key), OBS repository,\nzypper / rpm, shim / MokManager, SLES kernel", shape=note, style=filled, fillcolor="#f2eefb", color="#6b4fa5"];
+  s1  [label="1. Maintainer -> OBS (build):\nosc commit (spec + sources)"];
+  s2  [label="2. OBS (build) -> OBS (build):\nbuild per flavor against kernel-syms"];
+  s3  [label="3. OBS (build) -> signd:\nbrp pesign-obs-integration: hashes of the .ko files", fillcolor="#fdf3e1", color="#c08a2b"];
+  s4  [label="4. signd -> OBS (build) (reply):\nsignatures; .ko files repackaged, signed", fillcolor="#fdf3e1", color="#c08a2b"];
+  s5  [label="5. OBS (build) -> OBS (build):\ngenerates mydrv-kmp-default and mydrv-ueficert"];
+  s6  [label="6. OBS (build) -> OBS repository:\nGPG-signed RPMs (project key)", fillcolor="#fdf3e1", color="#c08a2b"];
+  s7  [label="7. zypper / rpm -> OBS repository:\nzypper in mydrv-kmp-default"];
+  s8  [label="8. zypper / rpm -> zypper / rpm:\nverifies GPG, installs into /lib/modules/KVER/updates"];
+  s9  [label="9. zypper / rpm -> zypper / rpm:\nueficert: certificate in /etc/uefi/certs, mokutil --import", fillcolor="#fdf3e1", color="#c08a2b"];
+  s10 [label="10. zypper / rpm -> shim / MokManager:\nreboot, MokManager requests enrollment"];
+  s11 [label="11. shim / MokManager -> SLES kernel:\ncertificate in MokList, then .machine", fillcolor="#fdf3e1", color="#c08a2b"];
+  s12 [label="12. SLES kernel -> SLES kernel:\nmodprobe mydrv: signature verified", fillcolor="#e6f4ea", color="#3c8d5a"];
+  note [label="Note (zypper / rpm to SLES kernel):\nnext kernel of the same SP: weak-modules2 creates\nthe weak-updates link without a rebuild", shape=note, style=filled, fillcolor="#ffffff"];
+  actors -> s1 [style=invis];
+  s1 -> s2 -> s3 -> s4 -> s5 -> s6 -> s7 -> s8 -> s9 -> s10 -> s11 -> s12 -> note;
+}

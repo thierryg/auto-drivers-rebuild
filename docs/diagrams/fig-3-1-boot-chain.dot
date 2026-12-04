@@ -1,0 +1,30 @@
+// Figure 3.1: Boot chain and loading of a signed driver under Secure Boot (sequence).
+digraph fig_3_1 {
+  rankdir=TB;
+  graph [fontname="DejaVu Sans", fontsize=11, nodesep=0.35, ranksep=0.45, bgcolor="transparent"];
+  node  [fontname="DejaVu Sans", fontsize=10, shape=box, style="rounded,filled", fillcolor="#eef3fb", color="#4a6fa5", penwidth=1.1, margin="0.15,0.07"];
+  edge  [fontname="DejaVu Sans", fontsize=9, color="#4a6fa5", arrowsize=0.7];
+
+  actors [label="Participants: UEFI firmware, shim, GRUB2, Kernel, udev / modprobe, mydrv.ko", fillcolor="#f2eefb", color="#6b4fa5"];
+
+  s1  [label="1. UEFI firmware -> UEFI firmware:\nSecure Boot enabled, reads PK, KEK, db, dbx", fillcolor="#fdf3e1", color="#c08a2b"];
+  s2  [label="2. UEFI firmware -> shim:\nverifies shimx64.efi (Microsoft UEFI CA in db)"];
+  s3  [label="3. shim -> shim:\nreads MokList, MokListX, SBAT", fillcolor="#fdf3e1", color="#c08a2b"];
+  s4  [label="4. shim -> GRUB2:\nverifies grubx64.efi (distribution CA or MOK)"];
+  s5  [label="5. GRUB2 -> shim:\nshim_lock verify(vmlinuz)"];
+  s6  [label="6. shim --> GRUB2:\nOK (Authenticode)"];
+  s7  [label="7. GRUB2 -> Kernel:\nstarts the kernel + initramfs"];
+  s8  [label="8. Kernel -> Kernel:\nlockdown integrity, sig_enforce\ndepending on the distribution"];
+  s9  [label="9. Kernel -> Kernel:\nloads db into .platform, MokListRT into .machine,\ndbx into .blacklist", fillcolor="#fdf3e1", color="#c08a2b"];
+  s10 [label="10. udev / modprobe -> Kernel:\nfinit_module(mydrv.ko)"];
+  s11 [label="11. Kernel -> mydrv.ko:\nreads the signature at the end of the file"];
+  s12 [label="12. Kernel -> Kernel:\nverifies CMS against .secondary_trusted_keys"];
+  alt [label="alt", shape=diamond, style=filled, fillcolor="#ffffff"];
+  s13 [label="13. Kernel --> udev / modprobe:\n0, module loaded (taint O)", fillcolor="#e6f4ea", color="#3c8d5a"];
+  s14 [label="14. Kernel --> udev / modprobe:\nEKEYREJECTED or EPERM", fillcolor="#fbe9e7", color="#b5533c"];
+
+  actors -> s1 [style=invis];
+  s1 -> s2 -> s3 -> s4 -> s5 -> s6 -> s7 -> s8 -> s9 -> s10 -> s11 -> s12 -> alt;
+  alt -> s13 [label="[known key]"];
+  alt -> s14 [label="[key missing or\nmodule unsigned]"];
+}

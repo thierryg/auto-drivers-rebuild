@@ -1,0 +1,26 @@
+// Figure 11.2: Enterprise PKI for Secure Boot and kernel module signing
+digraph fig_11_2 {
+  rankdir=TB;
+  graph [fontname="DejaVu Sans", fontsize=11, nodesep=0.35, ranksep=0.45, bgcolor="transparent"];
+  node  [fontname="DejaVu Sans", fontsize=10, shape=box, style="rounded,filled", fillcolor="#eef3fb", color="#4a6fa5", penwidth=1.1, margin="0.15,0.07"];
+  edge  [fontname="DejaVu Sans", fontsize=9, color="#4a6fa5", arrowsize=0.7];
+  root [label="MonOrg root CA\n(offline)", fillcolor="#fdf3e1", color="#c08a2b"];
+  isb  [label="Secure Boot intermediate", fillcolor="#fdf3e1", color="#c08a2b"];
+  imod [label="Kernel module intermediate", fillcolor="#fdf3e1", color="#c08a2b"];
+  fw   [label="Firmware / shim:\nchain validated"];
+  lauth [label="Authenticode leaf\n(HSM, signs UKI / vmlinuz)", fillcolor="#fdf3e1", color="#c08a2b"];
+  l26  [label="Module leaf 2026\n(CI HSM)", fillcolor="#fdf3e1", color="#c08a2b"];
+  l27  [label="Module leaf 2027", fillcolor="#fdf3e1", color="#c08a2b"];
+  bk   [label=".builtin_trusted_keys /\n.machine"];
+  sec  [label=".secondary_trusted_keys"];
+  mods [label="modules signed by\nthe 2026 leaf", fillcolor="#e6f4ea", color="#3c8d5a"];
+  root -> isb;
+  root -> imod;
+  root -> fw [style=dotted, label="enrolled in db or in MOK"];
+  isb -> lauth;
+  imod -> l26;
+  imod -> l27;
+  imod -> bk [style=dotted, label="compiled into the kernel\nor in MOK\n(CA_MACHINE_KEYRING)"];
+  l26 -> sec [style=dotted, label="keyctl padd at boot,\naccepted because signed\nby the module intermediate"];
+  sec -> mods [label="verifies"];
+}

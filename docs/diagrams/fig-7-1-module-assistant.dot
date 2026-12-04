@@ -1,0 +1,23 @@
+// Figure 7.1: Building and installing a driver with module-assistant (sequence).
+digraph fig_7_1 {
+  rankdir=TB;
+  graph [fontname="DejaVu Sans", fontsize=11, nodesep=0.35, ranksep=0.45, bgcolor="transparent"];
+  node  [fontname="DejaVu Sans", fontsize=10, shape=box, style="rounded,filled", fillcolor="#eef3fb", color="#4a6fa5", penwidth=1.1, margin="0.15,0.07"];
+  edge  [fontname="DejaVu Sans", fontsize=9, color="#4a6fa5", arrowsize=0.7];
+
+  actors [label="Participants: Administrator, module-assistant, apt / dpkg, make + gcc, Kernel", fillcolor="#f2eefb", color="#6b4fa5"];
+
+  s1 [label="1. Administrator -> module-assistant:\nm-a prepare"];
+  s2 [label="2. module-assistant -> apt / dpkg:\ninstalls linux-headers-$(uname -r), build-essential"];
+  s3 [label="3. Administrator -> module-assistant:\nm-a auto-install mydrv-source"];
+  s4 [label="4. module-assistant -> apt / dpkg:\ninstalls mydrv-source (archive in /usr/src)"];
+  s5 [label="5. module-assistant -> make + gcc:\nunpacks and builds for $(uname -r)"];
+  s6 [label="6. make + gcc --> module-assistant:\nmydrv-modules-6.1.0-20-amd64.deb"];
+  s7 [label="7. module-assistant -> apt / dpkg:\ndpkg -i, depmod"];
+  s8 [label="8. Administrator -> Kernel:\nmodprobe mydrv"];
+  s9 [label="9. Kernel --> Administrator:\nloaded without Secure Boot (taint O E), rejected under Secure Boot", fillcolor="#fdf3e1", color="#c08a2b"];
+  note [label="New kernel: start everything over by hand", shape=note, style=filled, fillcolor="#fbe9e7", color="#b5533c"];
+
+  actors -> s1 [style=invis];
+  s1 -> s2 -> s3 -> s4 -> s5 -> s6 -> s7 -> s8 -> s9 -> note;
+}

@@ -1,0 +1,35 @@
+// Figure 14.3: Boot paths in legacy BIOS, UEFI without Secure Boot and UEFI with Secure Boot
+digraph fig_14_3 {
+  rankdir=TB;
+  graph [fontname="DejaVu Sans", fontsize=11, nodesep=0.35, ranksep=0.45, bgcolor="transparent"];
+  node  [fontname="DejaVu Sans", fontsize=10, shape=box, style="rounded,filled", fillcolor="#eef3fb", color="#4a6fa5", penwidth=1.1, margin="0.15,0.07"];
+  edge  [fontname="DejaVu Sans", fontsize=9, color="#4a6fa5", arrowsize=0.7];
+  pwr  [label="Power-on, POST"];
+  mode [label="Firmware mode?", shape=diamond, style=filled, fillcolor="#ffffff"];
+  i19  [label="INT 19h: reads sector 0\nof the disk (MBR, 446 bytes)"];
+  bimg [label="boot.img jumps to core.img\n(after the MBR or in the\nBIOS boot partition on GPT)"];
+  bm   [label="Boot Manager: BootOrder\n.efi file on the ESP (FAT32)"];
+  sb   [label="Secure Boot active?", shape=diamond, style=filled, fillcolor="#ffffff"];
+  nov  [label="shim or GRUB launched\nwithout verification"];
+  ver  [label="shim, GRUB, kernel verified\n(section 14.2)", fillcolor="#e6f4ea", color="#3c8d5a"];
+  grub [label="GRUB: normal.mod, grub.cfg"];
+  lin  [label="linux + initrd loaded\ncommand line editable"];
+  sk   [label="signed kernel\nlockdown integrity", fillcolor="#e6f4ea", color="#3c8d5a"];
+  st   [label="start_kernel()"];
+  req  [label="Module signature\nrequired?", shape=diamond, style=filled, fillcolor="#ffffff"];
+  ref  [label="unsigned module\nrejected", fillcolor="#fbe9e7", color="#b5533c"];
+  acc  [label="unsigned module accepted\ntaint E", fillcolor="#fdf3e1", color="#c08a2b"];
+  pwr -> mode;
+  mode -> i19 [label="legacy BIOS / CSM"];
+  mode -> bm [label="UEFI"];
+  i19 -> bimg -> grub;
+  bm -> sb;
+  sb -> nov [label="no"];
+  sb -> ver [label="yes"];
+  nov -> grub;
+  grub -> lin -> st;
+  ver -> sk -> st;
+  st -> req;
+  req -> ref [label="Secure Boot,\nsig_enforce=1\nor lockdown=integrity"];
+  req -> acc [label="no"];
+}

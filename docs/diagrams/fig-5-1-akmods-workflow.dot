@@ -1,0 +1,27 @@
+// Figure 5.1: akmods rebuilding a kmod RPM when a new kernel is installed (sequence).
+digraph fig_5_1 {
+  rankdir=TB;
+  graph [fontname="DejaVu Sans", fontsize=11, nodesep=0.35, ranksep=0.45, bgcolor="transparent"];
+  node  [fontname="DejaVu Sans", fontsize=10, shape=box, style="rounded,filled", fillcolor="#eef3fb", color="#4a6fa5", penwidth=1.1, margin="0.15,0.07"];
+  edge  [fontname="DejaVu Sans", fontsize=9, color="#4a6fa5", arrowsize=0.7];
+
+  actors [label="Participants: dnf, kernel-install, akmods, akmodsbuild (user akmods),\nrpmbuild + kmodtool, sign-file, rpm, Kernel at boot", fillcolor="#f2eefb", color="#6b4fa5"];
+
+  s1  [label="1. dnf -> kernel-install:\ninstalls kernel-core 6.11.5 + kernel-devel 6.11.5"];
+  s2  [label="2. kernel-install -> akmods:\nakmods --kernels 6.11.5"];
+  s3  [label="3. akmods -> akmods:\nkmod-mydrv-6.11.5 already in cache?"];
+  s4  [label="4. akmods -> akmodsbuild:\nSRPM mydrv-kmod.latest"];
+  s5  [label="5. akmodsbuild -> rpmbuild + kmodtool:\nrpmbuild --rebuild, kernels=6.11.5"];
+  s6  [label="6. rpmbuild + kmodtool -> rpmbuild + kmodtool:\nmake -C /usr/src/kernels/6.11.5 M=..."];
+  s7  [label="7. rpmbuild + kmodtool -> sign-file:\nsign-file with /etc/pki/akmods (if the key exists)", fillcolor="#fdf3e1", color="#c08a2b"];
+  s8  [label="8. sign-file --> rpmbuild + kmodtool:\nsigned mydrv.ko"];
+  s9  [label="9. rpmbuild + kmodtool --> akmodsbuild:\nkmod-mydrv-6.11.5-1.4.2.x86_64.rpm"];
+  s10 [label="10. akmodsbuild --> akmods:\npackage in /var/cache/akmods/mydrv/"];
+  s11 [label="11. akmods -> rpm:\nrpm -Uvh kmod-mydrv-6.11.5..."];
+  s12 [label="12. rpm -> rpm:\ndepmod (scriptlet)"];
+  note [label="Note: if the build failed during kernel installation,\nakmods.service retries at boot", shape=note, style=filled, fillcolor="#fdf3e1", color="#c08a2b"];
+  s13 [label="13. Kernel at boot -> Kernel at boot:\nmodprobe mydrv, signature verified (akmods MOK)", fillcolor="#e6f4ea", color="#3c8d5a"];
+
+  actors -> s1 [style=invis];
+  s1 -> s2 -> s3 -> s4 -> s5 -> s6 -> s7 -> s8 -> s9 -> s10 -> s11 -> s12 -> note -> s13;
+}

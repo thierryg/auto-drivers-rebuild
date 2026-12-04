@@ -1,0 +1,19 @@
+// Figure 4.1: DKMS module/version states per kernel and the commands that move between them.
+digraph fig_4_1 {
+  rankdir=TB;
+  graph [fontname="DejaVu Sans", fontsize=11, nodesep=0.35, ranksep=0.45, bgcolor="transparent"];
+  node  [fontname="DejaVu Sans", fontsize=10, shape=box, style="rounded,filled", fillcolor="#eef3fb", color="#4a6fa5", penwidth=1.1, margin="0.15,0.07"];
+  edge  [fontname="DejaVu Sans", fontsize=9, color="#4a6fa5", arrowsize=0.7];
+
+  unknown   [label="(unknown)", fillcolor="#ffffff"];
+  added     [label="added"];
+  built     [label="built"];
+  installed [label="installed", fillcolor="#e6f4ea", color="#3c8d5a"];
+
+  unknown -> added [label="dkms add"];
+  added -> unknown [label="dkms remove --all"];
+  added -> built [label="dkms build -k KVER\nmake + strip +\nsign-file"];
+  built -> added [label="dkms unbuild -k KVER"];
+  built -> installed [label="dkms install -k KVER\ncopy, depmod,\ninitramfs if requested"];
+  installed -> built [label="dkms uninstall -k KVER"];
+}

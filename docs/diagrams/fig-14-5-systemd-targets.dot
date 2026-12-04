@@ -1,0 +1,23 @@
+// Figure 14.5: systemd target graph
+digraph fig_14_5 {
+  rankdir=TB;
+  graph [fontname="DejaVu Sans", fontsize=11, nodesep=0.35, ranksep=0.45, bgcolor="transparent"];
+  node  [fontname="DejaVu Sans", fontsize=10, shape=box, style="rounded,filled", fillcolor="#eef3fb", color="#4a6fa5", penwidth=1.1, margin="0.15,0.07"];
+  edge  [fontname="DejaVu Sans", fontsize=9, color="#4a6fa5", arrowsize=0.7];
+  def  [label="default.target"];
+  gr   [label="graphical.target"];
+  dm   [label="display-manager.service\ngdm, sddm"];
+  mu   [label="multi-user.target"];
+  svc  [label="services: sshd,\nsystemd-logind,\nNetworkManager,\ndkms / akmods"];
+  getty [label="getty.target\ngetty@tty1"];
+  basic [label="basic.target"];
+  sock [label="sockets, timers,\npaths, slices"];
+  sys  [label="sysinit.target"];
+  lfs  [label="local-fs (fstab), swap,\ncryptsetup"];
+  udev [label="systemd-udevd +\nsystemd-modules-load\n(signed modules)", fillcolor="#fdf3e1", color="#c08a2b"];
+  def -> gr [label="link"];
+  gr -> dm; gr -> mu;
+  mu -> svc; mu -> getty; mu -> basic;
+  basic -> sock; basic -> sys;
+  sys -> lfs; sys -> udev;
+}

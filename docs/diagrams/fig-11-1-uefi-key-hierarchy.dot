@@ -1,0 +1,24 @@
+// Figure 11.1: Custom UEFI keys and the module signing certificate
+digraph fig_11_1 {
+  rankdir=TB;
+  graph [fontname="DejaVu Sans", fontsize=11, nodesep=0.35, ranksep=0.45, bgcolor="transparent"];
+  node  [fontname="DejaVu Sans", fontsize=10, shape=box, style="rounded,filled", fillcolor="#eef3fb", color="#4a6fa5", penwidth=1.1, margin="0.15,0.07"];
+  edge  [fontname="DejaVu Sans", fontsize=9, color="#4a6fa5", arrowsize=0.7];
+  node [fillcolor="#fdf3e1", color="#c08a2b"];
+  pk   [label="PK\nplatform owner"];
+  kek  [label="KEK\n(+ Microsoft KEK CA)"];
+  db   [label="db: MonOrg Secure Boot cert.\n(+ Microsoft UEFI CA\nfor option ROMs and shim)"];
+  dbx  [label="dbx: revocations", fillcolor="#fbe9e7", color="#b5533c"];
+  uki  [label="Signed UKI or vmlinuz\n(sbsign)", fillcolor="#eef3fb", color="#4a6fa5"];
+  mok  [label="MokList (if shim)\nmodule cert."];
+  kern [label="MonOrg kernel\nCONFIG_SYSTEM_TRUSTED_KEYS = module cert.", fillcolor="#eef3fb", color="#4a6fa5"];
+  mods [label="Modules signed with the module key\n(DKMS, akmods, CI)", fillcolor="#e6f4ea", color="#3c8d5a"];
+  pk -> kek [label="signs"];
+  kek -> db [label="signs"];
+  kek -> dbx [label="signs"];
+  db -> uki [label="Authenticode"];
+  db -> kern [style=dotted, label="copied into .platform\n(kexec only upstream)"];
+  uki -> kern;
+  mok -> kern [style=dotted];
+  kern -> mods [label="verifies"];
+}

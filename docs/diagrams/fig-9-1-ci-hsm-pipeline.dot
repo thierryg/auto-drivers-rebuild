@@ -1,0 +1,25 @@
+// Figure 9.1: CI pipeline with an HSM, from tag to verified module on the server
+digraph fig_9_1 {
+  rankdir=TB;
+  graph [fontname="DejaVu Sans", fontsize=11, nodesep=0.35, ranksep=0.45, bgcolor="transparent"];
+  node  [fontname="DejaVu Sans", fontsize=10, shape=box, style="rounded,filled", fillcolor="#eef3fb", color="#4a6fa5", penwidth=1.1, margin="0.15,0.07"];
+  edge  [fontname="DejaVu Sans", fontsize=9, color="#4a6fa5", arrowsize=0.7];
+  actors [label="Participants: Developer, CI (kernel matrix), HSM (PKCS11), rpmbuild / dpkg-buildpackage,\ninternal repository (Pulp, aptly), Ansible / Salt, Server", shape=note, style=filled, fillcolor="#f2eefb", color="#6b4fa5"];
+  s1 [label="1. Developer -> CI (kernel matrix):\ntag v1.4.2"];
+  subgraph cluster_loop {
+    label="loop [each supported kernel (container with kernel-devel or linux-headers)]";
+    fontname="DejaVu Sans"; fontsize=10; style="rounded,dashed"; color="#4a6fa5";
+    s2 [label="2. CI -> CI:\nmake -C /lib/modules/KVER/build M=src modules"];
+    s3 [label="3. CI -> CI:\nstrip --strip-debug, then tests (insmod in a VM)"];
+    s4 [label="4. CI -> HSM:\nsign-file sha256 pkcs11-URI cert.der mydrv.ko", fillcolor="#fdf3e1", color="#c08a2b"];
+    s5 [label="5. HSM -> CI (reply):\nCMS signature appended; the key never leaves the HSM", fillcolor="#fdf3e1", color="#c08a2b"];
+    s6 [label="6. CI -> rpmbuild / dpkg-buildpackage:\npackages mydrv-modules-KVER\n(Requires on the exact kernel or ksym)"];
+  }
+  s7 [label="7. rpmbuild / dpkg-buildpackage -> HSM:\nGPG signing of the packages", fillcolor="#fdf3e1", color="#c08a2b"];
+  s8 [label="8. CI -> internal repository:\npublication"];
+  note [label="Note (Ansible / Salt): once per server:\ncertificate in MOK or compiled into the kernel", shape=note, style=filled, fillcolor="#ffffff"];
+  s9 [label="9. Ansible / Salt -> Server:\ninstalls kernel N+1 and mydrv-modules-N+1\nin the same transaction"];
+  s10 [label="10. Server -> Server:\nreboot, modprobe mydrv, signature verified", fillcolor="#e6f4ea", color="#3c8d5a"];
+  actors -> s1 [style=invis];
+  s1 -> s2 -> s3 -> s4 -> s5 -> s6 -> s7 -> s8 -> note -> s9 -> s10;
+}

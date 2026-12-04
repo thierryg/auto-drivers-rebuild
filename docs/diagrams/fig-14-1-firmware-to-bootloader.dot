@@ -1,0 +1,20 @@
+// Figure 14.1: From CPU reset to bootloader selection, with Secure Boot (section 14.2 a)
+digraph fig_14_1 {
+  rankdir=TB;
+  graph [fontname="DejaVu Sans", fontsize=11, nodesep=0.35, ranksep=0.45, bgcolor="transparent"];
+  node  [fontname="DejaVu Sans", fontsize=10, shape=box, style="rounded,filled", fillcolor="#eef3fb", color="#4a6fa5", penwidth=1.1, margin="0.15,0.07"];
+  edge  [fontname="DejaVu Sans", fontsize=9, color="#4a6fa5", arrowsize=0.7];
+  actors [label="Participants: CSME / PSP, UEFI firmware, TPM 2.0, Boot Manager", shape=note, style=filled, fillcolor="#f2eefb", color="#6b4fa5"];
+  n0 [label="CSME / PSP: verifies the initial firmware block (Boot Guard)", shape=note, style=filled, fillcolor="#ffffff"];
+  s1 [label="1. CSME / PSP -> UEFI firmware:\nreleases the CPU reset"];
+  s2 [label="2. UEFI firmware -> TPM 2.0:\nPCR0 firmware code, PCR1 configuration", fillcolor="#fdf3e1", color="#c08a2b"];
+  n1 [label="UEFI firmware: PEI: RAM init, DXE: drivers", shape=note, style=filled, fillcolor="#ffffff"];
+  n2 [label="UEFI firmware: PCIe: option ROMs verified against db and dbx", shape=note, style=filled, fillcolor="#ffffff"];
+  s3 [label="3. UEFI firmware -> TPM 2.0:\nPCR2 option ROMs, PCR7 SB state, PK, KEK, db, dbx", fillcolor="#fdf3e1", color="#c08a2b"];
+  s4 [label="4. UEFI firmware -> Boot Manager:\nBDS phase"];
+  n3 [label="Boot Manager: BootNext, otherwise BootOrder:\nBoot0003 = shimx64.efi", shape=note, style=filled, fillcolor="#ffffff"];
+  n4 [label="Boot Manager: shim Authenticode checked against db,\nnot present in dbx", shape=note, style=filled, fillcolor="#ffffff"];
+  s5 [label="5. Boot Manager -> TPM 2.0:\nPCR4 shim hash", fillcolor="#fdf3e1", color="#c08a2b"];
+  actors -> n0 [style=invis];
+  n0 -> s1 -> s2 -> n1 -> n2 -> s3 -> s4 -> n3 -> n4 -> s5;
+}

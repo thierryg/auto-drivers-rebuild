@@ -1,0 +1,21 @@
+// Figure 10.1: Upstream integration path, from patch submission to the server
+digraph fig_10_1 {
+  rankdir=TB;
+  graph [fontname="DejaVu Sans", fontsize=11, nodesep=0.35, ranksep=0.45, bgcolor="transparent"];
+  node  [fontname="DejaVu Sans", fontsize=10, shape=box, style="rounded,filled", fillcolor="#eef3fb", color="#4a6fa5", penwidth=1.1, margin="0.15,0.07"];
+  edge  [fontname="DejaVu Sans", fontsize=9, color="#4a6fa5", arrowsize=0.7];
+  actors [label="Participants: Driver author, subsystem mailing list, maintainer tree, linux-next,\nmainline (Linus), distribution, server", shape=note, style=filled, fillcolor="#f2eefb", color="#6b4fa5"];
+  s1 [label="1. Driver author -> Driver author:\ncheckpatch.pl, get_maintainer.pl, tests"];
+  s2 [label="2. Driver author -> Subsystem list:\ngit send-email (patch series v1, v2, ...)"];
+  s3 [label="3. Subsystem list -> Driver author (reply):\nreviews, Reviewed-by"];
+  s4 [label="4. Subsystem list -> Maintainer tree:\npatches applied"];
+  s5 [label="5. Maintainer tree -> linux-next:\ndaily integration"];
+  s6 [label="6. Maintainer tree -> Mainline (Linus):\npull request during the merge window"];
+  s7 [label="7. Mainline -> Mainline:\nrc1 to rc7, then final release"];
+  s8 [label="8. Mainline -> Distribution:\nnew kernel or backport (RHEL, SLES)"];
+  s9 [label="9. Distribution -> Distribution:\nbuild, ephemeral key, all .ko files signed, key destroyed", fillcolor="#fdf3e1", color="#c08a2b"];
+  s10 [label="10. Distribution -> Server:\nsigned kernel package"];
+  s11 [label="11. Server -> Server:\ndriver loaded without MOK, without O taint", fillcolor="#e6f4ea", color="#3c8d5a"];
+  actors -> s1 [style=invis];
+  s1 -> s2 -> s3 -> s4 -> s5 -> s6 -> s7 -> s8 -> s9 -> s10 -> s11;
+}

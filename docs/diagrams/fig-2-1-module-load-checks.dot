@@ -1,0 +1,29 @@
+// Figure 2.1: Checks applied by the kernel when loading a module (signature, vermagic, symbol CRCs).
+digraph fig_2_1 {
+  rankdir=TB;
+  graph [fontname="DejaVu Sans", fontsize=11, nodesep=0.35, ranksep=0.45, bgcolor="transparent"];
+  node  [fontname="DejaVu Sans", fontsize=10, shape=box, style="rounded,filled", fillcolor="#eef3fb", color="#4a6fa5", penwidth=1.1, margin="0.15,0.07"];
+  edge  [fontname="DejaVu Sans", fontsize=9, color="#4a6fa5", arrowsize=0.7];
+
+  start   [label="modprobe / insmod:\nfinit_module()", fillcolor="#f2eefb", color="#6b4fa5"];
+  sig     [label="Valid signature\nand trusted key?", shape=diamond, style=filled, fillcolor="#ffffff"];
+  enforce [label="sig_enforce\nor lockdown?", shape=diamond, style=filled, fillcolor="#ffffff"];
+  rej_sig [label="REJECTED\nEKEYREJECTED /\nEPERM", fillcolor="#fbe9e7", color="#b5533c"];
+  taintE  [label="accepted, taint E", fillcolor="#fdf3e1", color="#c08a2b"];
+  vermagic[label="vermagic\ncompatible?", shape=diamond, style=filled, fillcolor="#ffffff"];
+  rej_vm  [label="REJECTED\nversion magic", fillcolor="#fbe9e7", color="#b5533c"];
+  crc     [label="Symbol CRCs\nidentical?", shape=diamond, style=filled, fillcolor="#ffffff"];
+  rej_crc [label="REJECTED\ndisagrees about\nversion", fillcolor="#fbe9e7", color="#b5533c"];
+  loaded  [label="module loaded\npossible taints O, P, K", fillcolor="#e6f4ea", color="#3c8d5a"];
+
+  start -> sig;
+  sig -> enforce [label="no: missing, unknown key,\nor forced load"];
+  sig -> vermagic [label="yes"];
+  enforce -> rej_sig [label="yes"];
+  enforce -> taintE [label="no"];
+  taintE -> vermagic;
+  vermagic -> rej_vm [label="no"];
+  vermagic -> crc [label="yes"];
+  crc -> rej_crc [label="no"];
+  crc -> loaded [label="yes"];
+}

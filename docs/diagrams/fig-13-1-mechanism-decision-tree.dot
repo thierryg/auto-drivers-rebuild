@@ -1,0 +1,36 @@
+// Figure 13.1: Decision tree for choosing an out-of-tree module mechanism
+digraph fig_13_1 {
+  rankdir=TB;
+  graph [fontname="DejaVu Sans", fontsize=11, nodesep=0.35, ranksep=0.45, bgcolor="transparent"];
+  node  [fontname="DejaVu Sans", fontsize=10, shape=box, style="rounded,filled", fillcolor="#eef3fb", color="#4a6fa5", penwidth=1.1, margin="0.15,0.07"];
+  edge  [fontname="DejaVu Sans", fontsize=9, color="#4a6fa5", arrowsize=0.7];
+  q1 [label="Is the driver upstream,\nor can it be?", shape=diamond, style=filled, fillcolor="#ffffff"];
+  up [label="Upstream integration\n(section 10)", fillcolor="#e6f4ea", color="#3c8d5a"];
+  q2 [label="Does the vendor provide\na signed prebuilt module?", shape=diamond, style=filled, fillcolor="#ffffff"];
+  ven [label="Vendor package\nubuntu-drivers, DUP kmod,\nSolidDriver KMP", fillcolor="#e6f4ea", color="#3c8d5a"];
+  q3 [label="Managed fleet with CI\nand an internal repository?", shape=diamond, style=filled, fillcolor="#ffffff"];
+  q4 [label="kABI distribution\n(RHEL, Rocky, SLES)?", shape=diamond, style=filled, fillcolor="#ffffff"];
+  q5 [label="Fedora / RHEL family?", shape=diamond, style=filled, fillcolor="#ffffff"];
+  rh [label="kABI kmod + weak-modules\nHSM-signed (sections 6, 9)"];
+  kmp [label="OBS KMP + ueficert\n(section 8)"];
+  nat [label="Native packages per ABI\nHSM-signed (section 9)"];
+  ak [label="akmods (section 5)\nkmodgenca + MOK"];
+  dk [label="DKMS (section 4)\nDKMS MOK enrolled"];
+  q6 [label="Secure Boot?", shape=diamond, style=filled, fillcolor="#ffffff"];
+  mok [label="Certificate in MOK\n(or compiled into\nan in-house kernel)", fillcolor="#fdf3e1", color="#c08a2b"];
+  nosb [label="module.sig_enforce=1\n+ lockdown=integrity\nand measured boot (TPM)", fillcolor="#fdf3e1", color="#c08a2b"];
+  q1 -> up [label="yes"];
+  q1 -> q2 [label="no / not yet"];
+  q2 -> ven [label="yes"];
+  q2 -> q3 [label="no"];
+  q3 -> q4 [label="yes"];
+  q3 -> q5 [label="no: workstation, lab,\nsmall fleet"];
+  q4 -> rh [label="RHEL, Rocky, Alma"];
+  q4 -> kmp [label="SLES, openSUSE"];
+  q4 -> nat [label="Debian, Ubuntu,\nFedora"];
+  q5 -> ak [label="yes"];
+  q5 -> dk [label="no"];
+  rh -> q6; kmp -> q6; nat -> q6; ak -> q6; dk -> q6;
+  q6 -> mok [label="yes"];
+  q6 -> nosb [label="no"];
+}

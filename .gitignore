@@ -1,0 +1,10 @@
+# Documentation build (docs/build-pdf.sh intermediates)
+docs/build/
+docs/*.pdf.tmp.*
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store

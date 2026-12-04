@@ -1,0 +1,91 @@
+/* Print stylesheet for docs/dkms-and-alternatives-kernel-module-signing-secure-boot.md.
+ * Used by build-pdf.sh with headless Chrome (>= 131 for @page margin boxes)
+ * or WeasyPrint. */
+
+@page {
+  size: A4;
+  margin: 18mm 16mm 20mm 16mm;
+  @bottom-center {
+    content: counter(page) " / " counter(pages);
+    font-family: "DejaVu Sans", sans-serif;
+    font-size: 8pt;
+    color: #777;
+  }
+  @bottom-left {
+    content: "Out-of-Tree Kernel Modules: DKMS and Alternatives";
+    font-family: "DejaVu Sans", sans-serif;
+    font-size: 8pt;
+    color: #777;
+  }
+}
+@page :first {
+  @bottom-center { content: none; }
+  @bottom-left { content: none; }
+}
+
+html { font-size: 10pt; }
+body {
+  font-family: "DejaVu Sans", "Liberation Sans", sans-serif;
+  line-height: 1.45;
+  color: #1d1d1f;
+  max-width: none;
+  margin: 0;
+  hyphens: auto;
+}
+
+/* Title block */
+header#title-block-header { margin: 30mm 0 12mm 0; border-bottom: 2px solid #4a6fa5; padding-bottom: 6mm; }
+header#title-block-header .title { font-size: 24pt; color: #2c4a75; margin: 0 0 3mm 0; }
+header#title-block-header .subtitle { font-size: 14pt; color: #4a6fa5; margin: 0 0 4mm 0; font-weight: normal; }
+header#title-block-header .date { color: #666; }
+
+/* Table of contents on its own page */
+nav#TOC { page-break-after: always; }
+nav#TOC > ul { padding-left: 0; }
+nav#TOC ul { list-style: none; }
+nav#TOC li { margin: 1mm 0; }
+nav#TOC > ul > li > a { font-weight: bold; }
+nav#TOC a { color: #1d1d1f; text-decoration: none; }
+nav#TOC::before { content: "Contents"; display: block; font-size: 16pt; font-weight: bold; color: #2c4a75; margin-bottom: 4mm; }
+
+/* Headings: each top-level section starts a new page */
+h1 { font-size: 17pt; color: #2c4a75; border-bottom: 1px solid #c5d3e8; padding-bottom: 1.5mm; margin-top: 0; page-break-before: always; }
+h2 { font-size: 13pt; color: #2c4a75; margin-top: 6mm; }
+h3 { font-size: 11pt; color: #2c4a75; }
+h1, h2, h3 { page-break-after: avoid; break-after: avoid; }
+
+a { color: #2f5ea8; text-decoration: none; }
+
+/* Code */
+code { font-family: "DejaVu Sans Mono", monospace; font-size: 0.88em; background: #f3f5f8; padding: 0 0.2em; border-radius: 2px; }
+pre {
+  font-family: "DejaVu Sans Mono", monospace;
+  font-size: 7.8pt;
+  line-height: 1.35;
+  background: #f6f8fa;
+  border: 1px solid #dde3ea;
+  border-left: 3px solid #4a6fa5;
+  border-radius: 3px;
+  padding: 2.5mm 3mm;
+  white-space: pre-wrap;
+  word-break: break-word;
+  page-break-inside: avoid;
+}
+pre code { background: none; padding: 0; font-size: inherit; }
+
+/* Tables */
+table { border-collapse: collapse; width: 100%; margin: 3mm 0 4mm 0; font-size: 8.6pt; page-break-inside: auto; }
+thead { display: table-header-group; }
+tr { page-break-inside: avoid; }
+th { background: #e8eef7; color: #2c4a75; text-align: left; font-weight: bold; }
+th, td { border: 1px solid #ccd6e3; padding: 1.2mm 2mm; vertical-align: top; }
+tbody tr:nth-child(even) td { background: #fafbfd; }
+
+/* Figures */
+figure { margin: 5mm 0; text-align: center; page-break-inside: avoid; }
+figure img { max-width: 100%; max-height: 220mm; }
+figcaption { font-size: 8.6pt; font-style: italic; color: #555; margin-top: 2mm; }
+
+/* Checklist */
+ul.task-list, ul:has(> li > input[type=checkbox]) { list-style: none; padding-left: 2mm; }
+input[type=checkbox] { margin-right: 2mm; }

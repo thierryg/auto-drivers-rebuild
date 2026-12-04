@@ -1,0 +1,21 @@
+// Figure 14.2: From shim to the kernel, with Secure Boot (section 14.2 b)
+digraph fig_14_2 {
+  rankdir=TB;
+  graph [fontname="DejaVu Sans", fontsize=11, nodesep=0.35, ranksep=0.45, bgcolor="transparent"];
+  node  [fontname="DejaVu Sans", fontsize=10, shape=box, style="rounded,filled", fillcolor="#eef3fb", color="#4a6fa5", penwidth=1.1, margin="0.15,0.07"];
+  edge  [fontname="DejaVu Sans", fontsize=9, color="#4a6fa5", arrowsize=0.7];
+  actors [label="Participants: Boot Manager, shim, GRUB2, TPM 2.0, Kernel", shape=note, style=filled, fillcolor="#f2eefb", color="#6b4fa5"];
+  s1 [label="1. Boot Manager -> shim:\nStartImage"];
+  n1 [label="shim: SBAT, MokList, MokListX, shim_lock protocol", shape=note, style=filled, fillcolor="#ffffff"];
+  n2 [label="shim: verifies grubx64.efi (distribution CA or MOK)", shape=note, style=filled, fillcolor="#ffffff"];
+  s2 [label="2. shim -> TPM 2.0:\nPCR4 GRUB", fillcolor="#fdf3e1", color="#c08a2b"];
+  s3 [label="3. shim -> GRUB2:\nstarts GRUB"];
+  n3 [label="GRUB2: reads grub.cfg, menu, command line", shape=note, style=filled, fillcolor="#ffffff"];
+  s4 [label="4. GRUB2 -> TPM 2.0:\nPCR8 commands, PCR9 vmlinuz, initrd, grub.cfg", fillcolor="#fdf3e1", color="#c08a2b"];
+  s5 [label="5. GRUB2 -> shim:\nshim_lock Verify(vmlinuz)"];
+  s6 [label="6. shim -> GRUB2 (reply):\nOK, otherwise \"bad shim signature\""];
+  s7 [label="7. GRUB2 -> Kernel:\nvmlinuz + initrd in memory, EFI stub"];
+  n4 [label="Kernel: ExitBootServices, then lockdown integrity", shape=note, style=filled, fillcolor="#e6f4ea", color="#3c8d5a"];
+  actors -> s1 [style=invis];
+  s1 -> n1 -> n2 -> s2 -> s3 -> n3 -> s4 -> s5 -> s6 -> s7 -> n4;
+}

@@ -1,0 +1,34 @@
+// Figure 6.1: weak-modules reusing a kABI-compatible kmod for a new RHEL kernel (sequence).
+digraph fig_6_1 {
+  rankdir=TB;
+  graph [fontname="DejaVu Sans", fontsize=11, nodesep=0.35, ranksep=0.45, bgcolor="transparent"];
+  node  [fontname="DejaVu Sans", fontsize=10, shape=box, style="rounded,filled", fillcolor="#eef3fb", color="#4a6fa5", penwidth=1.1, margin="0.15,0.07"];
+  edge  [fontname="DejaVu Sans", fontsize=9, color="#4a6fa5", arrowsize=0.7];
+
+  actors [label="Participants: dnf, kernel 5.14.0-503 (RHEL 9.5), weak-modules,\nsymvers-5.14.0-503.gz, /lib/modules, depmod + dracut, Kernel at boot", fillcolor="#f2eefb", color="#6b4fa5"];
+
+  s1  [label="1. dnf -> kernel 5.14.0-503:\ninstalls the new kernel"];
+  s2  [label="2. kernel 5.14.0-503 -> weak-modules:\nposttrans: weak-modules --add-kernel 5.14.0-503"];
+  s3  [label="3. weak-modules -> /lib/modules:\nlists extra/ of installed kernels (kmod-mydrv for 5.14.0-427)"];
+
+  subgraph cluster_loop {
+    label="loop [each candidate module]";
+    fontname="DejaVu Sans"; fontsize=9; style="dashed,rounded"; color="#4a6fa5";
+    s4  [label="4. weak-modules -> weak-modules:\nreads __versions (symbol, expected CRC)"];
+    s5  [label="5. weak-modules -> symvers-5.14.0-503.gz:\nCRCs exported by 5.14.0-503", fillcolor="#fdf3e1", color="#c08a2b"];
+    alt [label="alt", shape=diamond, style=filled, fillcolor="#ffffff"];
+    s6  [label="6. weak-modules -> /lib/modules:\nlink weak-updates/mydrv/mydrv.ko to extra/ of 5.14.0-427", fillcolor="#e6f4ea", color="#3c8d5a"];
+    s7  [label="7. weak-modules -> weak-modules:\nmodule skipped (log: not compatible)", fillcolor="#fbe9e7", color="#b5533c"];
+  }
+
+  s8  [label="8. weak-modules -> depmod + dracut:\ndepmod -aeE symvers, then dracut if needed"];
+  s9  [label="9. Kernel at boot -> Kernel at boot:\nmodprobe mydrv: same file, same signature, verified", fillcolor="#e6f4ea", color="#3c8d5a"];
+
+  actors -> s1 [style=invis];
+  s1 -> s2 -> s3 -> s4 -> s5 -> alt;
+  alt -> s6 [label="[all identical]"];
+  alt -> s7 [label="[one CRC differs]"];
+  s6 -> s8;
+  s7 -> s8;
+  s8 -> s9;
+}
