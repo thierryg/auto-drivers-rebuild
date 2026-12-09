@@ -1,0 +1,29 @@
+// Figure 11.4: two trust planes - shim walks an X.509 chain; the kernel keyring does not
+digraph fig_11_4 {
+  rankdir=TB;
+  graph [fontname="DejaVu Sans", fontsize=11, nodesep=0.35, ranksep=0.45, bgcolor="transparent"];
+  node  [fontname="DejaVu Sans", fontsize=10, shape=box, style="rounded,filled", fillcolor="#eef3fb", color="#4a6fa5", penwidth=1.1, margin="0.15,0.07"];
+  edge  [fontname="DejaVu Sans", fontsize=9, color="#4a6fa5", arrowsize=0.7];
+  ca [label="External PKI\nroot CA (offline) -> intermediate", fillcolor="#fdf3e1", color="#c08a2b"];
+
+  subgraph cluster_fw {
+    label="Plane A - firmware / shim (boots EFI binaries): WALKS the chain";
+    style="rounded,dashed"; color="#3c8d5a"; fontname="DejaVu Sans"; fontsize=10;
+    db   [label="CA in db (via KEK) or in MOK"];
+    leafb[label="leaf signs shim / grub /\nvmlinuz / UKI", fillcolor="#e6f4ea", color="#3c8d5a"];
+    boot [label="binary trusted:\nchain to the CA validates"];
+    db -> leafb -> boot;
+  }
+
+  subgraph cluster_k {
+    label="Plane B - kernel module keyring: does NOT walk a chain, uses a RESTRICTED keyring";
+    style="rounded,dashed"; color="#4a6fa5"; fontname="DejaVu Sans"; fontsize=10;
+    anchor [label="CA anchor in a trusted keyring:\n.builtin (CONFIG_SYSTEM_TRUSTED_KEYS)\nor MOK -> .machine"];
+    secr   [label=".secondary_trusted_keys (restricted):\naccepts a leaf IFF signed by the anchor"];
+    leafk  [label="leaf cert loaded at boot\n(keyctl padd asymmetric)", fillcolor="#e6f4ea", color="#3c8d5a"];
+    modk   [label="module signed by the leaf key\nverifies", fillcolor="#e6f4ea", color="#3c8d5a"];
+    anchor -> secr; leafk -> secr [label="validated against anchor"]; secr -> modk [label="verifies"];
+  }
+
+  ca -> db [style=dotted]; ca -> anchor [style=dotted, label="same PKI, two enrollment paths"];
+}

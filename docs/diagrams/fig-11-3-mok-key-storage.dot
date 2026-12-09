@@ -1,0 +1,30 @@
+// Figure 11.3: the key pair splits in two - public DER into UEFI, private key stays on the signer
+digraph fig_11_3 {
+  rankdir=TB;
+  graph [fontname="DejaVu Sans", fontsize=11, nodesep=0.35, ranksep=0.45, bgcolor="transparent"];
+  node  [fontname="DejaVu Sans", fontsize=10, shape=box, style="rounded,filled", fillcolor="#eef3fb", color="#4a6fa5", penwidth=1.1, margin="0.15,0.07"];
+  edge  [fontname="DejaVu Sans", fontsize=9, color="#4a6fa5", arrowsize=0.7];
+  pair [label="Module signing key pair\n(openssl req -x509)", fillcolor="#fdf3e1", color="#c08a2b"];
+  der  [label="modsign.der (PUBLIC cert)", fillcolor="#e6f4ea", color="#3c8d5a"];
+  key  [label="modsign.key (PRIVATE key)\n== the secret to protect", fillcolor="#fde7e7", color="#c0462b"];
+  pair -> der; pair -> key;
+
+  // public path: fixed destination
+  mok  [label="mokutil --import -> shim UEFI vars\nMokNew -> MokList / MokListRT (NVRAM)"];
+  mach [label=".machine keyring -> .secondary_trusted_keys\n(if INTEGRITY_MACHINE_KEYRING + MokListTrustedRT)"];
+  der -> mok -> mach [style=dotted];
+
+  // private path: a spectrum of storage options
+  subgraph cluster_store {
+    label="Where the PRIVATE key can live (weakest -> strongest)";
+    style="rounded,dashed"; color="#c0462b"; fontname="DejaVu Sans"; fontsize=10;
+    f1 [label="plain file 0400 (root)\nDKMS/akmods default"];
+    f2 [label="encrypted at rest\n(LUKS / age / gpg -> tmpfs)"];
+    f3 [label="TPM-sealed\n(tpm2 / systemd-creds)"];
+    f4 [label="PKCS#11 token\n(YubiKey PIV, Nitrokey)", fillcolor="#ffffff", color="#4a6fa5"];
+    f5 [label="HSM / KMS (PKCS#11)\nFIPS boundary, CI", fillcolor="#ffffff", color="#4a6fa5"];
+    f6 [label="air-gapped signer\n(detached sign-file -d/-s)", fillcolor="#ffffff", color="#4a6fa5"];
+    f1 -> f2 -> f3 -> f4 -> f5 -> f6 [style=invis];
+  }
+  key -> f1 [style=dotted, label="choose one"];
+}

@@ -693,6 +693,318 @@ sudo mokutil --mokx --import revoked-leaf.der              # through shim, confi
 # or at kernel build time: CONFIG_SYSTEM_BLACKLIST_HASH_LIST="certs/blacklist.hashes"
 ```
 
+Sections 11.6 to 11.11 expand this into a practical guide: where the key is actually stored (11.6), a full external-PKI deployment on Linux (11.7), the DER format itself (11.8), the tooling (11.9), the legacy-versus-Secure-Boot trust model (11.10), and the known weaknesses (11.11).
+
+## 11.6 Where the MOK Key Is Stored: the DER Certificate and Its Private Key
+
+A signing key pair has two halves, and they go to very different places. `mokutil --import modsign.der` enrols **only the public certificate**; the **private key** (`modsign.key`) is what signs modules and is the asset to protect.
+
+![Figure 11.3: the key pair splits in two — the public DER goes into a shim UEFI variable, the private key stays on the signer.](diagrams/fig-11-3-mok-key-storage.svg)
+
+**The public DER has a fixed home.** `mokutil` does not touch `db`. It writes an authenticated UEFI variable owned by shim:
+
+| Stage | UEFI variable (GUID `605dab50-…`) | Meaning |
+|---|---|---|
+| pending import | `MokNew` (+ `MokAuth` password hash) | request MokManager applies at the next reboot |
+| enrolled | `MokList` → runtime `MokListRT` | trusted MOK certificates |
+| blacklist | `MokListX` → `MokListXRT` | revoked certs/hashes (MOKX) |
+| trust flag | `MokListTrustedRT` | tells the kernel the MOK list may populate `.machine` |
+
+```bash
+ls /sys/firmware/efi/efivars/ | grep -i mok        # MokListRT-…, MokListXRT-…, MokListTrustedRT-…
+mokutil --list-enrolled | grep -i subject          # read the enrolled certs
+```
+
+At boot, shim copies `MokListRT` into the kernel’s **`.machine`** keyring **iff** `CONFIG_INTEGRITY_MACHINE_KEYRING=y` **and** `MokListTrustedRT` is present; `.machine` is then linked into `.secondary_trusted_keys`, so modules signed by a MOK key verify. Without that config/variable the MOK cert falls back to **`.platform`**, which module verification never consults (it is used only for kexec). This is why a MOK key that “is enrolled” can still be rejected for modules on some kernels — check `CONFIG_INTEGRITY_MACHINE_KEYRING` and, on kernels that expose it, `mokutil --trust-mok`.
+
+**The private key is the real storage decision.** From weakest to strongest:
+
+| Storage | Where the private key lives | Exposure if the host is compromised | Effort | Best for |
+|---|---|---|---|---|
+| Plain file `0400` root | build host disk | full (root reads it) | none | single machine, DKMS/akmods default |
+| Encrypted at rest | LUKS / `age` / `gpg`, decrypted to `tmpfs` to sign | key exposed only while signing | low | laptops, small fleets |
+| TPM-sealed | sealed to the TPM/PCR state; unseals only on that host | bound to the machine; not portable | medium | per-host, anti-exfiltration |
+| PKCS#11 token | YubiKey PIV / Nitrokey; key never leaves the device | PIN-gated; key not extractable | medium | engineers, CI runners |
+| HSM / Cloud KMS | network HSM or KMS behind a PKCS#11 URI | inside a FIPS boundary; audited | high | fleet CI, high-value key |
+| Air-gapped signer | isolated workstation; detached signatures only | never touches CI/build host | high | release signing |
+
+Commands for the three that need more than a file:
+
+```bash
+# PKCS#11 token / HSM: sign-file takes a pkcs11: URI instead of a key file
+# (kernel sign-file must be built against OpenSSL with PKCS#11/engine support)
+export PKCS11_URI="pkcs11:manufacturer=Yubico;object=modsign;type=private"
+$SF sha512 "$PKCS11_URI" modsign.der mydrv.ko
+p11tool --list-all                                   # discover token objects (gnutls)
+
+# TPM-sealed key (systemd-creds): seal on the trusted host, unseal at sign time
+systemd-creds --with-key=tpm2 encrypt modsign.key modsign.key.cred
+systemd-creds --with-key=tpm2 decrypt modsign.key.cred /dev/shm/modsign.key   # tmpfs only
+
+# Air-gapped / detached: private key never leaves the isolated workstation
+# on the isolated signer (holds modsign.key):
+$SF -d sha512 modsign.key modsign.der mydrv.ko       # -> mydrv.ko.p7s  (detached)
+# on the build/CI host (never sees the key):
+$SF -s mydrv.ko.p7s sha512 modsign.der mydrv.ko      # attach the signature
+```
+
+**Blast radius vs. operational cost.** DKMS/akmods generate a **per-machine** key (compromise of one host leaks one key, but you enrol *N* keys). CI uses **one fleet key** in an HSM (one enrolment, but that key signs everything — protect it hardest). Never reuse the Secure Boot `db` key as the module signing key, and keep a separate key per rotation year (the year in the CN makes revocation legible).
+
+## 11.7 External PKI (Certificate Chain): When It Fits and How to Deploy It on Linux
+
+A certificate chain (root → intermediate → leaf) is the natural way to manage signing at scale: rotate leaves without re-enrolling, delegate to teams or driver vendors, and audit issuance. Whether it *works* depends on **which of two trust planes** does the checking.
+
+![Figure 11.4: two trust planes — shim walks the X.509 chain; the kernel module keyring does not.](diagrams/fig-11-4-pki-trust-planes.svg)
+
+**Plane A — firmware / shim (boots shim, GRUB, `vmlinuz`, a UKI).** This plane validates a **full X.509 chain**. A CA placed in `db` (via KEK) or in MOK covers *every* binary that CA — or an intermediate beneath it — has signed. An external PKI fits here natively: enrol the CA once, then sign bootloaders/kernels/UKIs with short-lived leaves and rotate them freely. **STANDARD** (Authenticode chain validation in UEFI).
+
+**Plane B — kernel module keyring.** `sign-file` embeds **no certificate** in the signature (only an issuer+serial / SKID reference), so the signing certificate must itself be **present** in a trusted keyring. The kernel does **not** walk a chain the way shim does — but `.secondary_trusted_keys` is a **restricted** keyring: it will accept a *new* certificate **iff that certificate is validly signed by a key already trusted** (in `.builtin_trusted_keys`, `.secondary_trusted_keys`, or the linked `.machine`). That single rule is what lets a PKI drive module signing:
+
+1. Put the **CA** (anchor) in a trusted keyring — compiled in, or via MOK → `.machine`.
+2. Load each **leaf** certificate into `.secondary_trusted_keys` at boot; the restricted keyring validates it against the CA.
+3. Sign modules with the **leaf** key.
+
+So **yes, an external PKI is suitable for both planes.** Two deployment models:
+
+- **Model 1 — CA built into the kernel** (`CONFIG_SYSTEM_TRUSTED_KEYS="certs/monorg-ca.pem"`). Requires building your own kernel; best for an in-house kernel. Leaves signed by the CA are added to `.secondary` at runtime.
+- **Model 2 — CA via MOK → `.machine`, distribution kernel.** Enrol the **CA** (not a leaf) with `mokutil --import ca.der`. On a kernel with `CONFIG_INTEGRITY_MACHINE_KEYRING` (ideally `CONFIG_INTEGRITY_CA_MACHINE_KEYRING`, so only CA certs enter `.machine`) and `MokListTrustedRT`, the CA lands in `.machine`, linked into `.secondary`, and leaves validate against it — **without recompiling a kernel**. **EXPERIMENTAL:** exact behaviour varies by kernel version/config; on some 6.x kernels a MOK key must itself be the CA that signed the leaf, or the leaf must be enrolled directly. Test on the target kernel.
+
+**Building the PKI with OpenSSL (three tiers):**
+
+```bash
+# --- Root CA (offline; ideally on an HSM / air-gapped host) ---
+cat > root.cnf <<'EOF'
+[req]
+distinguished_name=dn
+prompt=no
+x509_extensions=v3_ca
+[dn]
+O=MonOrg
+CN=MonOrg Root CA 2026
+[v3_ca]
+basicConstraints=critical,CA:TRUE
+keyUsage=critical,keyCertSign,cRLSign
+subjectKeyIdentifier=hash
+EOF
+openssl req -x509 -new -nodes -newkey rsa:4096 -sha256 -days 7300 \
+  -config root.cnf -keyout root.key -out root.crt
+
+# --- Intermediate "kernel signing CA" (signed by the root) ---
+cat > inter.cnf <<'EOF'
+[req]
+distinguished_name=dn
+prompt=no
+req_extensions=v3_int
+[dn]
+O=MonOrg
+CN=MonOrg Kernel Signing CA 2026
+[v3_int]
+basicConstraints=critical,CA:TRUE,pathlen:0
+keyUsage=critical,keyCertSign,cRLSign
+subjectKeyIdentifier=hash
+EOF
+openssl req -new -nodes -newkey rsa:4096 -sha256 -config inter.cnf -keyout inter.key -out inter.csr
+openssl x509 -req -in inter.csr -CA root.crt -CAkey root.key -CAcreateserial \
+  -days 3650 -sha256 -extfile inter.cnf -extensions v3_int -out inter.crt
+
+# --- Leaf module-signing cert (signed by the intermediate) ---
+cat > leaf.cnf <<'EOF'
+[req]
+distinguished_name=dn
+prompt=no
+req_extensions=v3_leaf
+[dn]
+O=MonOrg
+CN=MonOrg module signing leaf 2026
+[v3_leaf]
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature
+# codeSigning + the kernel "module signing only" OID
+extendedKeyUsage=codeSigning,1.3.6.1.4.1.2312.16.1.2
+subjectKeyIdentifier=hash
+authorityKeyIdentifier=keyid
+EOF
+openssl req -new -nodes -newkey rsa:4096 -sha256 -config leaf.cnf -keyout leaf.key -out leaf.csr
+openssl x509 -req -in leaf.csr -CA inter.crt -CAkey inter.key -CAcreateserial \
+  -days 400 -sha256 -extfile leaf.cnf -extensions v3_leaf -out leaf.crt
+
+# Verify the chain, then produce the DER artefacts the kernel/shim want
+openssl verify -CAfile <(cat inter.crt root.crt) leaf.crt         # leaf.crt: OK
+openssl x509 -in inter.crt -outform DER -out inter.der            # enrol this via MOK (the anchor)
+openssl x509 -in leaf.crt  -outform DER -out leaf.der             # load into .secondary at boot
+```
+
+**Deploy it:**
+
+```bash
+# 1) Enrol the CA anchor (intermediate) so shim AND .machine trust the chain
+sudo mokutil --import inter.der                     # confirm at the console on reboot
+#    (firmware plane alternative: put the CA in db via KEK with efi-updatevar/sbvarsign)
+
+# 2) At boot, load the currently-valid leaves into the restricted secondary keyring
+for c in /etc/pki/kernel/leaf/*.der; do
+  keyctl padd asymmetric "" %:.secondary_trusted_keys < "$c" \
+    || echo "rejected (not signed by a trusted CA): $c"
+done
+keyctl list %:.secondary_trusted_keys
+
+# 3) Sign modules with the LEAF key (public leaf cert as the -cert argument)
+$SF sha512 leaf.key leaf.der mydrv.ko
+```
+
+**Rotation.** Issue a new leaf from the intermediate, ship it to `/etc/pki/kernel/leaf/`, re-sign modules — **no re-enrolment, no reboot**. Rotate the intermediate by enrolling a new one via MOK and retiring the old once nothing is signed by it.
+
+**Revocation — the important caveat.** The kernel does **not** consult CRL, OCSP, or certificate *expiry* for modules. Revoke by blocklist, not by the PKI:
+
+```bash
+sudo mokutil --mokx --import revoked-leaf.der        # boot plane (shim) + module keyring blacklist
+# or, at kernel build time, by hash:
+#   CONFIG_SYSTEM_BLACKLIST_HASH_LIST="certs/blacklist.hashes"
+```
+
+**When a PKI is worth it:** a fleet, several teams or third-party driver vendors, scheduled rotation, and an audit trail of issuance. **When it is overkill:** a single machine or a homelab — one self-signed MOK key (§11.1) is simpler and just as safe for one host.
+
+## 11.8 The DER Key Format: Generation, Inspection, Verification
+
+`mokutil` wants a certificate in **DER**; `sign-file` accepts PEM **or** DER. Knowing the format removes most “wrong file” errors.
+
+**What DER is.** DER (Distinguished Encoding Rules) is a canonical, binary **TLV** (tag-length-value) encoding of an ASN.1 structure. An X.509 certificate is the ASN.1 `Certificate` sequence:
+
+```
+Certificate ::= { tbsCertificate, signatureAlgorithm, signatureValue }
+  tbsCertificate ::= { version, serialNumber, signature, issuer, validity,
+                       subject, subjectPublicKeyInfo, extensions }
+```
+
+**PEM is just base64(DER)** wrapped in `-----BEGIN CERTIFICATE-----`. The *certificate* is DER either way; the envelope differs. (A `.key` private key is a separate ASN.1 object — PKCS#8 / `PrivateKeyInfo` — not an X.509 cert.)
+
+| Extension | Typical content | PEM header | DER? | Used by |
+|---|---|---|---|---|
+| `.der` / `.crt` (DER) | one certificate, binary | — | yes | `mokutil --import`, UEFI |
+| `.pem` / `.crt` (PEM) | base64 cert | `BEGIN CERTIFICATE` | no | `CONFIG_SYSTEM_TRUSTED_KEYS`, `sign-file` |
+| `.key` | private key (PKCS#8) | `BEGIN PRIVATE KEY` | can be either | `sign-file`, keep secret |
+| `.p7s` | CMS/PKCS#7 signature | `BEGIN PKCS7` | DER (detached) | module signature block |
+
+**Generate** (as in §11.1): `openssl req -x509 … -outform DER -out modsign.der` emits the DER cert directly. **Convert** between forms without regenerating:
+
+```bash
+openssl x509 -inform PEM -in modsign.pem -outform DER -out modsign.der   # PEM -> DER (for MOK)
+openssl x509 -inform DER -in modsign.der -outform PEM -out modsign.pem   # DER -> PEM (for kernel config)
+```
+
+**Inspect** — read the fields, the raw ASN.1, and the fingerprint:
+
+```bash
+openssl x509 -inform DER -in modsign.der -noout -text              # full human-readable cert
+openssl x509 -inform DER -in modsign.der -noout -serial -subject -issuer -dates
+openssl x509 -inform DER -in modsign.der -noout -fingerprint -sha256
+openssl x509 -inform DER -in modsign.der -noout -purpose | grep -i code   # EKU sanity
+openssl asn1parse -inform DER -in modsign.der | head                # raw TLV (SEQUENCE, INTEGER serial, …)
+```
+
+**Verify it is fit for purpose** before enrolling/signing:
+
+```bash
+# A module-signing LEAF must be CA:FALSE, keyUsage digitalSignature,
+# EKU codeSigning + 1.3.6.1.4.1.2312.16.1.2 (module signing only).
+openssl x509 -inform DER -in leaf.der -noout -ext basicConstraints,keyUsage,extendedKeyUsage
+openssl verify -CAfile chain.pem leaf.crt                          # chain validity (PKI)
+
+# Tie a loaded/signed artefact back to this certificate:
+openssl x509 -inform DER -in modsign.der -noout -serial            # serial =
+modinfo -F sig_key mydrv.ko                                        #   = the module's sig_key
+mokutil --test-key modsign.der                                     # is THIS cert already enrolled?
+mokutil --list-enrolled | openssl x509 -noout -fingerprint -sha256 2>/dev/null   # compare fingerprints
+```
+
+A key failure mode: enrolling a DER whose fingerprint does not match the certificate that actually signed the module. `modinfo -F sig_key` (the signer’s serial) versus the enrolled cert’s serial is the fastest way to catch it.
+
+## 11.9 Linux Tooling for Secure Boot, MOK and Signing
+
+The ecosystem is a handful of specialised tools; knowing which touches which variable or keyring saves hours.
+
+| Tool (package) | Acts on | What it does |
+|---|---|---|
+| `mokutil` (mokutil) | shim MOK variables | import/list/delete MOK and MOKX certs, set MOK password, `--sb-state`, `--timeout`, `--reset`, list `pk/kek/db/dbx` |
+| `sbctl` (sbctl) | PK/KEK/db (modern) | create and enrol a full key set in Setup Mode, sign EFI binaries, `status`/`verify` — the simplest custom-key path |
+| `sbsign`/`sbverify`/`kmodsign` (sbsigntool) | PE/EFI binaries, modules | sign/verify `vmlinuz`, GRUB, UKIs; `kmodsign` signs `.ko` on Ubuntu |
+| `efitools` (efitools) | UEFI variables | `efi-readvar`, `efi-updatevar`, `sign-efi-sig-list`, `KeyTool.efi`, `hashtool.efi` |
+| `pesign` (pesign) | PE/EFI via NSS db | RHEL/Fedora signing, including through an HSM-backed NSS database |
+| `sign-file`, `extract-module-sig.pl` (kernel `scripts/`) | `.ko` modules | append/extract the CMS module signature |
+| `keyctl` (keyutils) | kernel keyrings | list/add keys to `.secondary_trusted_keys`, inspect `.machine`, `.platform`, `.blacklist` |
+| `efibootmgr` (efibootmgr) | UEFI boot entries | manage/inspect `BootOrder`, the `shimx64.efi` entry |
+| `efivar` / efivarfs | `/sys/firmware/efi/efivars` | low-level read/write of UEFI variables |
+| `openssl` / `gnutls` (`p11tool`) | certs, keys, PKCS#11 | generate/inspect/convert certs; drive tokens/HSMs |
+| `opensc`, `yubico-piv-tool`, `softhsm2` | PKCS#11 modules | expose a token/HSM to `sign-file`/OpenSSL |
+| `dbxtool`, `fwupdmgr` (fwupd) | `dbx` revocation | apply UEFI revocation updates (LVFS); check current `dbx` |
+| `tpm2-tools`, `systemd-creds` | TPM | measured boot, seal/unseal keys to PCR state |
+| `ukify`, `bootctl` (systemd) | UKIs, systemd-boot | build and install signed Unified Kernel Images |
+| `chipsec` | firmware | audit SPI flash, Secure Boot config, known-vuln checks |
+
+Minimal routines:
+
+```bash
+mokutil --sb-state; mokutil --list-enrolled              # is SB on, what is trusted
+sudo sbctl status; sudo sbctl verify                     # custom-key status / what is signed
+efi-readvar -v db > db.backup; efi-readvar -v PK          # back up / read UEFI keys
+sudo dbxtool --list ; fwupdmgr get-updates               # current revocations / available dbx update
+keyctl list %:.platform; keyctl list %:.machine          # firmware (db) keys / MOK keys (root)
+```
+
+## 11.10 Legacy Boot vs. Secure Boot: Where Trust Is (and Isn’t) Checked
+
+The full phase-by-phase boot chain is in §14; this is the **trust/verification** view — what key checks what at each hand-off. The three regimes:
+
+| Hand-off | Legacy BIOS / CSM | UEFI, Secure Boot **off** | UEFI, Secure Boot **on** |
+|---|---|---|---|
+| Firmware → first loader | MBR/VBR run unconditionally | EFI app loaded by path, **no check** | EFI binary verified against `PK`→`KEK`→`db` (allow) / `dbx` (deny) |
+| → shim | n/a | n/a | shim is signed by Microsoft’s UEFI CA (in `db`) |
+| shim → GRUB / kernel | no verification | no verification | shim verifies against its built-in cert **+ MOK** (`MokListRT`) |
+| kernel → modules | optional (`sig_enforce`) | optional (`module.sig_enforce=1`) | enforced via lockdown; checked against `.builtin`/`.secondary`/`.machine` |
+| initramfs | never verified | never verified | **not verified** unless a signed **UKI** |
+| measured boot (TPM) | — | PCRs may still extend | PCRs 0–7 record firmware/keys/loader; 8–9 the kernel/cmdline |
+
+Reading the table: **legacy boot establishes no chain of trust at all** — any code in the path runs, and module signing (if enabled) is the *only* integrity check, with nothing anchoring the kernel itself. **Secure Boot off** is the same for the boot path but on UEFI. **Secure Boot on** builds a chain: firmware trusts `db`, `db` trusts shim, shim trusts MOK, the kernel trusts its keyrings, and the kernel enforces module signatures through lockdown. The chain still **stops at the kernel+modules unless you sign the initramfs** (a UKI) — the single biggest gap (§11.11).
+
+```bash
+# Which regime am I in?
+[ -d /sys/firmware/efi ] && echo UEFI || echo "Legacy/BIOS"
+mokutil --sb-state                                   # SecureBoot enabled / disabled
+cat /sys/kernel/security/lockdown                    # [none] integrity confidentiality
+cat /proc/sys/kernel/module_sig_enforce 2>/dev/null  # 1 = unsigned modules refused
+```
+
+## 11.11 Security Flaws and Attack Surface
+
+Secure Boot raises the bar; it is not a safe. The weaknesses fall into **structural limits** (true by design) and **named vulnerabilities** (patched by `dbx`/SBAT, but telling).
+
+**Structural limits — SECURITY WARNING:**
+
+- **The initramfs is not signed** (unless you ship a UKI). An *evil-maid* attacker edits the initramfs to capture the LUKS passphrase or load a rootkit; Secure Boot never checks it. **Fix:** Unified Kernel Image (signed kernel + initramfs + cmdline), and TPM-measured boot (`systemd-cryptenroll --tpm2`).
+- **Enrolling a key trusts everything it signs — forever.** MOK enrolment’s only gate is **physical presence** (confirm in MokManager at the console). A MOK password or an automated enrolment path weakens that; a leaked signing key signs any module/kernel until revoked.
+- **No CRL/OCSP/expiry for modules.** The kernel ignores certificate validity dates and revocation lists for module signatures. A leaked **module-signing key cannot be revoked by expiry** — only by `dbx`/MOKX or a build-time hash blocklist, and `dbx` space is limited.
+- **`db` keys don’t help modules.** `db`/KEK land in `.platform`, used only for kexec. Custom UEFI keys sign the *kernel*, not modules (§11.4).
+- **`sig_enforce` is often off when Secure Boot is off.** Distro kernels then *load* unsigned modules (only a taint). Integrity depends on Secure Boot turning on lockdown.
+- **Rollback.** An old, vulnerable, **validly signed** bootloader/kernel stays trusted until explicitly revoked — the mechanism BootHole abused. **SBAT** adds generation-based revocation so a whole class of old loaders can be refused without exhausting `dbx`.
+- **Lockdown is not a sandbox.** Historically, kexec, hibernate, some BPF paths and `/dev/mem` have been avenues to load unsigned code; keep the kernel current.
+
+**Named vulnerabilities (illustrative, all addressed via updates + `dbx`/SBAT):**
+
+- **BootHole — CVE-2020-10713.** A buffer overflow in GRUB2’s parsing of `grub.cfg` let an attacker run code in the boot path and bypass Secure Boot; the response added certificates and ~150 image hashes to `dbx` (consuming a large share of its storage) and drove SBAT adoption.
+- **shim — CVE-2023-40547** (and sibling 2023 shim CVEs). A buffer overflow in shim’s HTTP-boot path (CVSS ≈ 9.8) allowed pre-kernel code execution; fixed in shim 15.8 with `dbx`/SBAT revocation of the old shims. “Forgotten” older signed shims remain a supply-chain risk.
+- **LogoFAIL.** Image-parsing flaws in UEFI firmware; because the **logo parser runs before** Secure Boot verification, a malicious boot logo yields a persistent bootkit that Secure Boot never gets to block — a firmware-update issue, not fixable by `dbx` alone.
+- **PKfail — CVE-2024-8105.** Hundreds of device models shipped with **AMI test Platform Keys**, and at least one private half leaked publicly. An attacker with that key can sign `db`/`dbx` updates and defeat Secure Boot on affected hardware. **Check your PK** is a production key, not a `DO NOT TRUST`/`DO NOT SHIP` test key:
+
+```bash
+efi-readvar -v PK | grep -i -E 'do not trust|do not ship|test'   # red flag if matched
+mokutil --pk                                                     # inspect the Platform Key
+```
+
+**Physical and side channels:** firmware setup can clear/reset `PK` (dropping to Setup Mode) unless a firmware password is set; DMA-capable ports can bypass OS defences (enable IOMMU/DMA protection); a reset CMOS may disable Secure Boot.
+
+**Mitigation checklist:** ship **UKIs** (sign the initramfs) and bind disk unlock to the **TPM**; set a **firmware/BIOS password** and disable CSM; keep **shim/GRUB/firmware patched** and apply **`dbx`/SBAT** updates (`fwupdmgr`); enrol **CAs, not bare leaves**, and keep the signing key in an **HSM/token**; turn on **lockdown** (`module.sig_enforce=1`) and verify `db` holds no **test keys** (PKfail); enable **IOMMU** and **measured boot** (monitor PCRs). Secure Boot is one layer — pair it with measured boot and disk encryption for an actual guarantee.
+
+
 # 12. Troubleshooting
 
 Most failures come down to three causes: missing headers (no build), key not enrolled (signature rejected), or a different ABI (vermagic/CRC rejected). The `modprobe` message and the end of `dmesg` are almost always enough to tell which.
