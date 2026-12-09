@@ -1185,7 +1185,141 @@ systemd-analyze pcrs                         # systemd >= 255
 sudo head /sys/kernel/security/ima/ascii_runtime_measurements
 ```
 
-# 15. Glossary and Sources
+# 15. Secure Boot from a Pentest / Hardening Perspective
+
+Secure Boot is a *chain* of trust, and a chain fails at its weakest link. This section takes the attacker's view — enumerate the chain, find the link that is not actually enforced — and turns it into a complete, prioritized list of everything to secure. It assumes an **authorized assessment** of a machine you own or are contracted to test.
+
+![Figure 15.1: Secure Boot defense in depth — each layer, the control that holds it, and the attack it blocks.](diagrams/fig-15-1-secureboot-hardening.svg)
+
+## 15.1 Assessment methodology
+
+A Secure Boot review answers six questions, top to bottom of the chain:
+
+1. **Is the root of trust real?** Is the firmware itself verified (Boot Guard/PSB), patched, and is the Platform Key a production key (not a leaked test key, PKfail)?
+2. **Is the key hierarchy sound?** Who owns `PK`/`KEK`/`db`; is `dbx`/SBAT current; are only CAs (not bare leaves) enrolled in MOK?
+3. **Is every stage actually verified?** shim → GRUB → kernel → modules, with no stage silently skipped.
+4. **Is enforcement on?** lockdown level, `module.sig_enforce`, signed kexec, no unsigned hibernate resume.
+5. **Is the measured/signed surface complete?** Is the **initramfs** signed (UKI), and is disk unlock bound to the TPM with a PCR policy?
+6. **Is the machine physically and operationally hardened?** BIOS password, GRUB password, enrolment path, monitoring/attestation.
+
+## 15.2 Enumeration: read the current posture
+
+```bash
+# --- regime and enforcement ---
+[ -d /sys/firmware/efi ] && echo UEFI || echo Legacy
+mokutil --sb-state                                   # SecureBoot enabled?
+cat /sys/kernel/security/lockdown                     # [none]/integrity/confidentiality
+cat /proc/sys/kernel/module_sig_enforce 2>/dev/null   # 1 = unsigned modules refused
+cat /proc/sys/kernel/tainted; grep -o 'E\|O' /proc/sys/kernel/tainted 2>/dev/null
+
+# --- key hierarchy and revocation ---
+mokutil --pk; mokutil --kek; mokutil --db | openssl x509 -noout -subject 2>/dev/null
+efi-readvar -v PK | grep -iE 'do not trust|do not ship|test'   # PKfail red flag
+mokutil --list-enrolled                               # what MOK trusts (CA vs bare leaf?)
+mokutil --list-sbat-revocations; sudo dbxtool --list | wc -l   # SBAT / dbx coverage
+fwupdmgr get-updates 2>/dev/null                      # pending firmware/dbx updates
+
+# --- is the initramfs signed (UKI) or loose? ---
+ls /boot/EFI/Linux/*.efi 2>/dev/null && echo "UKI present" || echo "loose kernel+initramfs"
+sbverify --list /boot/vmlinuz-$(uname -r) 2>/dev/null # is the kernel signed?
+
+# --- measured boot ---
+ls /sys/class/tpm/tpm0 && tpm2_pcrread sha256:0,4,7,11,14 2>/dev/null
+systemd-analyze pcrs 2>/dev/null                      # PCR 11 (UKI), 14 (MOK)
+
+# --- firmware audit (authorized hosts only) ---
+sudo chipsec_main -m common.secureboot.variables 2>/dev/null   # SB vars, write protection
+```
+
+Interpreting the output is the assessment: `SecureBoot disabled`, `lockdown [none]`, `module_sig_enforce 0`, a `DO NOT TRUST` PK, a **bare leaf** in MOK, a **loose initramfs**, or an empty `dbx` are each a finding.
+
+## 15.3 Attack tree: how Secure Boot is defeated (and the control that stops it)
+
+| # | Attack path | Precondition | Control that blocks it |
+|---|---|---|---|
+| 1 | **Disable Secure Boot / clear PK** in firmware setup | physical access, no BIOS password | BIOS/firmware password; chassis intrusion; Setup-Mode alerting |
+| 2 | **Edit the GRUB cmdline** (`init=/bin/sh`, `rd.break`) for a root shell | console access, no GRUB password | GRUB password on edit/shell; lockdown; UKI (immutable cmdline) |
+| 3 | **Tamper the initramfs** to capture the LUKS key / plant a rootkit | offline disk access | **UKI** (signed initramfs+cmdline) + TPM-measured boot |
+| 4 | **Rollback** to an old signed-but-vulnerable shim/GRUB/kernel (BootHole) | the old binary still trusted | `dbx` + **SBAT** generation revocation |
+| 5 | **Reuse a "forgotten" vendor shim** signed by the MS CA | any such shim is trusted | SBAT revocation; monitor signed-shim inventory |
+| 6 | **Pre-verification firmware exploit** (LogoFAIL image parser) | malicious logo/update | firmware updates; signed firmware; Boot Guard |
+| 7 | **Sign malicious `db`/`dbx`** with a leaked Platform Key (PKfail) | affected hardware/test PK | replace the test PK with a real one; firmware update |
+| 8 | **Load an unsigned/rogue kernel module** | `sig_enforce` off, or a leaked signing key | lockdown + `sig_enforce`; key in HSM; MOKX revocation |
+| 9 | **Lockdown bypass** via kexec, hibernate resume, `/dev/mem`, some BPF | integrity lockdown but a gap left open | confidentiality lockdown; signed kexec; disable hibernate |
+| 10 | **Enrol an attacker key via MOK** | automated/unattended enrolment, MOK password known | require physical-presence enrolment; protect the MOK password |
+| 11 | **DMA / cold-boot** to read keys or inject code | DMA port, no IOMMU | IOMMU/DMA protection; memory encryption; disable unused ports |
+| 12 | **Evil-maid on measured boot** (relock to attacker state) | offline access + weak PCR policy | seal to PCR 7 + 11 + 14; remote attestation |
+
+## 15.4 The complete hardening checklist — everything to secure
+
+Organized by layer, strongest-leverage items first within each.
+
+**A. Firmware (the root of trust).**
+
+- [ ] Set a **BIOS/firmware administrator password**; lock firmware setup.
+- [ ] **Disable CSM/legacy boot** (no unverified fallback path).
+- [ ] **Disable unused boot sources**: network/PXE/HTTP boot, USB boot (or require the password), option-ROM execution you do not need.
+- [ ] Keep **firmware updated** (`fwupdmgr`); enable **Boot Guard / AMD PSB** verified-firmware where available.
+- [ ] Enable **SPI-flash write protection** (BIOS region) so a compromised OS cannot reflash.
+- [ ] Verify the **Platform Key is a production key** — not an AMI `DO NOT TRUST`/`DO NOT SHIP` test key (PKfail).
+- [ ] Enable **IOMMU / DMA protection** (Thunderbolt security level, kernel DMA protection).
+
+**B. Secure Boot key hierarchy.**
+
+- [ ] Own `PK`/`KEK`/`db` (custom keys via `sbctl`) **or** deliberately keep Microsoft's — and back up the originals (`efi-readvar`).
+- [ ] Keep **both the 2011 and 2023 Microsoft CAs** if you rely on vendor option ROMs / shim (the 2011 CAs are being retired).
+- [ ] Apply **`dbx` and SBAT** revocations and keep them current; budget for limited `dbx` storage.
+- [ ] In MOK, enrol **CAs, not bare leaves** (so rotation does not need re-enrolment, §11.7); set a **MOK password**.
+- [ ] Use a **separate key per purpose and per rotation** (never reuse the `db` key to sign modules).
+
+**C. shim and bootloader.**
+
+- [ ] Run a **patched shim** (≥ 15.8 for CVE-2023-40547) and keep **SBAT level current**; inventory any other MS-signed shims that could be reused.
+- [ ] Set a **GRUB password** for editing entries and the GRUB shell; **sign `grub.cfg`** where the distro supports it.
+- [ ] Prefer **systemd-boot + UKIs** to shrink the attack surface (no scriptable config in the boot path).
+
+**D. Kernel.**
+
+- [ ] Turn on **lockdown** (`lockdown=confidentiality` for the strongest mode; `integrity` at minimum). Secure Boot auto-enables it on most distros.
+- [ ] Enforce module signatures: **`module.sig_enforce=1`** / `CONFIG_MODULE_SIG_FORCE`.
+- [ ] Require **signed kexec** (`kexec_file_load` only; block `kexec_load`).
+- [ ] **Disable hibernation** (or sign/encrypt the resume image) — the resume path loads a full memory image and has been a lockdown bypass.
+- [ ] Consider **IMA/EVM appraisal** for runtime file integrity beyond modules.
+- [ ] Keep the kernel current (lockdown bypasses are patched over time).
+
+**E. initramfs, command line and disk (the biggest gap).**
+
+- [ ] Ship a **Unified Kernel Image (UKI)** so the **initramfs and kernel command line are signed** — without this, Secure Boot does not cover an evil-maid initramfs edit.
+- [ ] Bind **LUKS unlock to the TPM** with a **PCR policy** (`systemd-cryptenroll --tpm2-pcrs=7+11+14`), so tampering changes the PCRs and the disk will not auto-unlock.
+- [ ] Add **anti-rollback** (SBAT, and a TPM counter if your stack supports it).
+
+**F. Module signing keys (ref. §11.6–11.7).**
+
+- [ ] Keep the **private key in an HSM/PKCS#11 token**, or use **air-gapped detached signing**; never a plaintext fleet key on a build host.
+- [ ] Plan **rotation** (leaf per year) and **revocation** (MOKX / blacklist hash — remember the kernel ignores expiry/CRL for modules).
+
+**G. Operations, monitoring and supply chain.**
+
+- [ ] Restrict **physical access**; enable **chassis intrusion** detection.
+- [ ] Gate **MOK enrolment** on physical presence; audit who can enrol.
+- [ ] **Monitor**: kernel taints (`E`/`O`), unexpected `mokutil --list-new`, `dmesg` signature rejections, and **PCR drift**; wire these to the SIEM.
+- [ ] Use **remote attestation** (TPM quotes over PCR 0–7, 11, 14) to prove a fleet booted the expected chain.
+- [ ] Vet **third-party/DKMS driver keys**: each enrolled key is a trust decision; prefer vendor modules signed under your PKI.
+
+## 15.5 Priorities: the highest-value controls
+
+If only a few things can be done, do these — they close the widest gaps for the least effort:
+
+1. **Ship UKIs + TPM-sealed LUKS (PCR 7+11+14).** Closes the single largest hole (unsigned initramfs / evil-maid) and ties integrity to the hardware.
+2. **BIOS password + GRUB password + disable CSM.** Stops the trivial local bypasses (disable SB, `init=/bin/sh`).
+3. **lockdown=confidentiality + `sig_enforce` + no unsigned kexec/hibernate.** Makes "signed" actually mean enforced.
+4. **Patch firmware/shim and apply `dbx`/SBAT.** Neutralizes BootHole/shim-class rollback and known bypasses.
+5. **Verify the PK is not a test key (PKfail); move the module key into an HSM/token.** Protects the roots of each trust domain.
+
+Secure Boot alone proves only that *signed* code booted; it says nothing about the initramfs, the running configuration, or physical tampering. Paired with **measured boot, disk encryption and attestation**, it becomes a real integrity guarantee — which is the whole point of this chapter's PKI, storage and enforcement work.
+
+
+# 16. Glossary and Sources
 
 | Term | Definition |
 |---|---|

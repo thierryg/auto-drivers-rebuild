@@ -1,0 +1,16 @@
+// Figure 15.1: Secure Boot defense in depth - each layer, its control, and the attack it blocks
+digraph fig_15_1 {
+  rankdir=TB;
+  graph [fontname="DejaVu Sans", fontsize=11, nodesep=0.3, ranksep=0.4, bgcolor="transparent"];
+  node  [fontname="DejaVu Sans", fontsize=10, shape=box, style="rounded,filled", fillcolor="#eef3fb", color="#4a6fa5", penwidth=1.1, margin="0.16,0.08"];
+  edge  [fontname="DejaVu Sans", fontsize=9, color="#4a6fa5", arrowsize=0.7];
+  l0 [label="Firmware root of trust\ncontrol: Boot Guard/PSB, SPI write-protect, BIOS password, firmware updates\nblocks: LogoFAIL, flash implant", fillcolor="#fde7e7", color="#c0462b"];
+  l1 [label="Secure Boot keys (PK/KEK/db/dbx)\ncontrol: real PK (not a test key), own or keep MS, apply dbx + SBAT\nblocks: PKfail, signed-but-old rollback", fillcolor="#fdf3e1", color="#c08a2b"];
+  l2 [label="shim + SBAT\ncontrol: patched shim, current SBAT level, no forgotten shims\nblocks: CVE-2023-40547, old-shim reuse"];
+  l3 [label="bootloader (GRUB)\ncontrol: GRUB password, signed grub.cfg, lockdown\nblocks: cmdline injection (init=/bin/sh), grub edit"];
+  l4 [label="kernel\ncontrol: lockdown=confidentiality, sig_enforce, signed kexec, disable hibernate\nblocks: unsigned code, /dev/mem, malicious resume image"];
+  l5 [label="initramfs + cmdline = UKI\ncontrol: ship a signed UKI, measure into PCR 11\nblocks: evil-maid initramfs tampering", fillcolor="#e6f4ea", color="#3c8d5a"];
+  l6 [label="modules\ncontrol: leaf-signed, private key in HSM/token, MOKX revocation\nblocks: rogue or unsigned .ko", fillcolor="#e6f4ea", color="#3c8d5a"];
+  l7 [label="runtime + attestation\ncontrol: TPM-sealed LUKS (PCR policy), remote attestation, taint/PCR monitoring\nblocks: offline tamper, configuration drift", fillcolor="#e6f4ea", color="#3c8d5a"];
+  l0 -> l1 -> l2 -> l3 -> l4 -> l5 -> l6 -> l7;
+}
